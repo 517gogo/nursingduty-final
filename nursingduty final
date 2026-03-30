@@ -795,8 +795,53 @@ function scoreSchedule(sched, nurses, wanted, prevHist, totalDays) {
   }); // targets.forEach 루프 종료
 
   return score;
-} 
+}
 
+// 배정 시 발생할 기피패턴 수를 예측 (step6 배정 우선순위에 활용)
+function calcPatternPenalty(sched, nurseIdx, d, duty, prevHist, totalDays) {
+  let penalty = 0;
+
+  const p1 = getSlot(sched, nurseIdx, d - 1, prevHist, totalDays);
+  const p2 = getSlot(sched, nurseIdx, d - 2, prevHist, totalDays);
+  const p3 = getSlot(sched, nurseIdx, d - 3, prevHist, totalDays);
+  // d+1이 이미 배정된 경우만 forward 패턴 확인 (미배정이면 예측 불가 → 무시)
+  const next1Raw = getSlot(sched, nurseIdx, d + 1, prevHist, totalDays);
+  const next1 = next1Raw !== '' ? next1Raw : null;
+
+  if (duty === DUTY.D) {
+    // DDDDD: D 5연속
+    let consecD = 1;
+    for (let i = d - 1; i >= d - 4; i--) {
+      if (getSlot(sched, nurseIdx, i, prevHist, totalDays) === DUTY.D) consecD++;
+      else break;
+    }
+    if (consecD >= 5) penalty++;
+
+    // N//D: N → 오프 2개 → D
+    if ((isOff(p1) || isRecovery(p1)) && (isOff(p2) || isRecovery(p2)) && isNight(p3)) penalty++;
+
+    // E/D: E → 오프 1개 → D
+    if ((isOff(p1) || isRecovery(p1)) && p2 === DUTY.E) penalty++;
+
+    // /D/: 오프 → D → 오프 (next1이 이미 배정된 경우만)
+    if ((isOff(p1) || isRecovery(p1)) && next1 && (isOff(next1) || isRecovery(next1))) penalty++;
+  }
+
+  if (duty === DUTY.E) {
+    // N/E: N → 오프 1개 → E
+    if ((isOff(p1) || isRecovery(p1)) && isNight(p2)) penalty++;
+
+    // /E/: 오프 → E → 오프 (next1이 이미 배정된 경우만)
+    if ((isOff(p1) || isRecovery(p1)) && next1 && (isOff(next1) || isRecovery(next1))) penalty++;
+  }
+
+  if (isNight(duty)) {
+    // /N/: 오프 → N → 오프 (next1이 이미 배정된 경우만)
+    if ((isOff(p1) || isRecovery(p1)) && next1 && (isOff(next1) || isRecovery(next1))) penalty++;
+  }
+
+  return penalty;
+}
 
 function _variance(arr) {
   if (arr.length === 0) return 0;
@@ -1474,6 +1519,9 @@ function step6_GeneralDuty(sched, nurses, totalDays, prevHist, year, month, holi
         const needA = Math.max(0, RULES.MIN_STAFF[a] - (counts[a] || 0));
         const needB = Math.max(0, RULES.MIN_STAFF[b] - (counts[b] || 0));
         if (needB !== needA) return needB - needA;
+        const patA = calcPatternPenalty(sched, nurse.idx, d, a, prevHist, totalDays);
+        const patB = calcPatternPenalty(sched, nurse.idx, d, b, prevHist, totalDays);
+        if (patA !== patB) return patA - patB;
         return (targets[b] - nc[b]) - (targets[a] - nc[a]);
       });
 
@@ -1519,6 +1567,9 @@ function step6_GeneralDuty(sched, nurses, totalDays, prevHist, year, month, holi
       workOptions.sort((a, b) => {
         const tgtA = targets[a] - nc[a], tgtB = targets[b] - nc[b];
         if (tgtB !== tgtA) return tgtB - tgtA;
+        const patA = calcPatternPenalty(sched, nurse.idx, d, a, prevHist, totalDays);
+        const patB = calcPatternPenalty(sched, nurse.idx, d, b, prevHist, totalDays);
+        if (patA !== patB) return patA - patB;
         return Math.max(0, RULES.MIN_STAFF[b] - (counts[b] || 0)) -
                Math.max(0, RULES.MIN_STAFF[a] - (counts[a] || 0));
       });
